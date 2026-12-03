@@ -3,22 +3,64 @@
 // itself. No HUD here (hud.js), no state transitions (main.js). All drawing
 // is canvas 2D, deterministic from the race state, so a staged screenshot is
 // a frame of the real game.
+//
+// R2 HD REALISM OVERHAUL (3 Des 2026):
+// - Static layer: the sky, track (textured asphalt + red-white kerbs +
+//   edge lines + centre dashes), decor (city buildings, billboards, street
+//   lights + light pools) are pre-rendered once per race to an offscreen
+//   canvas, then blitted per frame. This is what makes >=50 fps possible
+//   at 1920x1080 — the per-frame work is only the cars, skids, particles,
+//   weather and HUD.
+// - Smooth follow camera: speed-sensitive zoom (car >=15% of viewport
+//   height at 1920x1080), look-ahead so the road ahead fills the screen.
+// - Detailed sport cars: paint gradient + reflection stripe, windshield,
+//   headlights with a light cone, taillights, wheels with spin, neon
+//   underglow, two-layer exhaust flame.
+// - Effects: tire smoke (big, growing, fading), drift sparks, nitro flame
+//   particles — all spawned behind the car so they never cover road
+//   markings. Bloom is controlled: glows are baked into the static layer
+//   or drawn as soft radial sprites, never as per-frame shadowBlur.
 
 import { makeRng, clamp } from './utils.js';
 import { pointAt } from './tracks.js';
 
-/** Camera: follows the player with a look-ahead, fixed north-up. */
+/** Camera: smooth follow, speed-sensitive zoom, look-ahead. */
 export function makeCamera() {
-  return { x: 0, y: 0, zoom: 0.55 };
+  return { x: 0, y: 0, zoom: 2.9 };
+}
+
+// Zoom range (at 1920x1080; scaled by viewH/1080 for other viewports).
+// Car length ~70 world units: zoom 2.5 -> 175px (16.2% of 1080), zoom 3.0
+// -> 210px (19.4%). Both clear the §9 bar of >=15% (162px).
+const ZOOM_MIN = 2.5; // at top speed — more road ahead, car still >=15%
+const ZOOM_MAX = 3.0; // at standstill / corners — car large, detail visible
+const LOOK = 0.25; // look-ahead in seconds of velocity
+const SMOOTH = 0.15; // camera position lerp per frame
+const ZOOM_SMOOTH = 0.08; // camera zoom lerp per frame
+
+function cameraTarget(cam, player, viewW, viewH) {
+  const top = player.spec.top || 320;
+  const speedFrac = clamp(Math.abs(player.speed) / top, 0, 1);
+  const zBase = ZOOM_MAX - speedFrac * (ZOOM_MAX - ZOOM_MIN);
+  const zoom = zBase * (viewH / 1080);
+  const tx = player.x + player.vx * LOOK;
+  const ty = player.y + player.vy * LOOK;
+  return { tx, ty, zoom };
 }
 
 export function updateCamera(cam, player, viewW, viewH) {
-  const look = 0.4;
-  const tx = player.x + player.vx * look;
-  const ty = player.y + player.vy * look;
-  cam.x += (tx - cam.x) * 0.12;
-  cam.y += (ty - cam.y) * 0.12;
-  cam.zoom = Math.min(viewW / 1700, viewH / 1200);
+  const { tx, ty, zoom } = cameraTarget(cam, player, viewW, viewH);
+  cam.x += (tx - cam.x) * SMOOTH;
+  cam.y += (ty - cam.y) * SMOOTH;
+  cam.zoom += (zoom - cam.zoom) * ZOOM_SMOOTH;
+}
+
+/** Snap the camera straight onto its target (no smoothing) — for staging. */
+export function snapCamera(cam, player, viewW, viewH, useLook = true) {
+  const { tx, ty, zoom } = cameraTarget(cam, player, viewW, viewH);
+  cam.x = useLook ? tx : player.x;
+  cam.y = useLook ? ty : player.y;
+  cam.zoom = zoom;
 }
 
 /** Effects bucket: skid marks + particles, created per race. */
@@ -27,13 +69,15 @@ export function makeEffects() {
 }
 
 export function addSkid(fx, car) {
-  const back = 16;
+  const dims = carDims(car.spec.shape);
+  const back = dims[0] * 0.42;
   const bx = car.x - Math.cos(car.angle) * back;
   const by = car.y - Math.sin(car.angle) * back;
   const px = -Math.sin(car.angle);
   const py = Math.cos(car.angle);
-  for (const side of [-9, 9]) {
-    fx.skids.push({ x: bx + px * side, y: by + py * side, a: 0.55 });
+  const side = dims[1] * 0.42;
+  for (const s of [-side, side]) {
+    fx.skids.push({ x: bx + px * s, y: by + py * s, a: 0.55 });
   }
   if (fx.skids.length > 500) fx.skids.splice(0, fx.skids.length - 500);
 }
@@ -53,6 +97,51 @@ export function addParticles(fx, kind, x, y, angle, n, color) {
   if (fx.parts.length > 400) fx.parts.splice(0, fx.parts.length - 400);
 }
 
+/** Tire smoke: big, slow, growing, fading — spawned at the rear wheels. */
+export function addSmoke(fx, car, n) {
+  const dims = carDims(car.spec.shape);
+  const back = dims[0] * 0.45;
+  const bx = car.x - Math.cos(car.angle) * back;
+  const by = car.y - Math.sin(car.angle) * back;
+  const px = -Math.sin(car.angle);
+  const py = Math.cos(car.angle);
+  const side = dims[1] * 0.42;
+  for (let i = 0; i < n; i += 1) {
+    const s = Math.random() > 0.5 ? side : -side;
+    fx.parts.push({
+      x: bx + px * s + (Math.random() - 0.5) * 8,
+      y: by + py * s + (Math.random() - 0.5) * 8,
+      vx: (Math.random() - 0.5) * 30,
+      vy: (Math.random() - 0.5) * 30,
+      life: 0.8 + Math.random() * 0.5, max: 1.3,
+      size: 7 + Math.random() * 7, color: 'rgba(180,190,205,0.42)',
+      kind: 'smoke',
+    });
+  }
+  if (fx.parts.length > 400) fx.parts.splice(0, fx.parts.length - 400);
+}
+
+/** Drift sparks: small, bright, fast, short-lived — rear wheels, low arc. */
+export function addSparks(fx, car, n) {
+  const dims = carDims(car.spec.shape);
+  const back = dims[0] * 0.45;
+  const bx = car.x - Math.cos(car.angle) * back;
+  const by = car.y - Math.sin(car.angle) * back;
+  for (let i = 0; i < n; i += 1) {
+    const a = car.angle + Math.PI + (Math.random() - 0.5) * 1.2;
+    const sp = 120 + Math.random() * 220;
+    fx.parts.push({
+      x: bx, y: by,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      life: 0.25 + Math.random() * 0.25, max: 0.5,
+      size: 2 + Math.random() * 2.5,
+      color: Math.random() > 0.5 ? '#fbbf24' : '#fb923c',
+      kind: 'spark',
+    });
+  }
+  if (fx.parts.length > 400) fx.parts.splice(0, fx.parts.length - 400);
+}
+
 export function stepEffects(fx, dt) {
   for (const s of fx.skids) s.a -= dt * 0.2;
   fx.skids = fx.skids.filter((s) => s.a > 0.02);
@@ -66,24 +155,88 @@ export function stepEffects(fx, dt) {
   fx.parts = fx.parts.filter((p) => p.life > 0);
 }
 
-/** Deterministic trackside decor, seeded by track id. */
+// --- car dimensions (world units; length x width) ---------------------------
+// R2: cars are ~1.5x the R1 size so the follow camera renders them >=15%
+// of viewport height at 1920x1080 (70 units x zoom 2.5 = 175px = 16.2%).
+export function carDims(shape) {
+  return {
+    gt: [70, 36], sleek: [78, 33], wide: [70, 42], boxy: [70, 39],
+  }[shape] || [70, 36];
+}
+
+/** Deterministic trackside decor, seeded by track id. R2: denser city. */
 export function buildDecor(track, seed) {
   const rng = makeRng(seed);
   const items = [];
   const L = track.length;
-  for (let d = 0; d < L; d += 70 + rng() * 120) {
+  const city = track.def.id === 'neon-city' || track.def.id === 'nightfall';
+  // Buildings: denser and closer than R1 so the city never reads empty.
+  for (let d = 0; d < L; d += 45 + rng() * 70) {
     const p = pointAt(track, d);
     const side = rng() > 0.5 ? 1 : -1;
-    const off = track.def.width / 2 + 60 + rng() * 260;
+    const off = track.def.width / 2 + 45 + rng() * 200;
     const nx = -Math.sin(p.angle) * side;
     const ny = Math.cos(p.angle) * side;
     items.push({
       x: p.x + nx * off, y: p.y + ny * off,
-      kind: track.def.id, size: 18 + rng() * 46, rot: rng() * Math.PI,
+      kind: track.def.id, size: 26 + rng() * 62, rot: rng() * Math.PI,
       lit: rng(),
     });
   }
+  if (city) {
+    // Billboards: tall screens with a glowing frame, facing the track.
+    for (let d = 120; d < L; d += 320 + rng() * 220) {
+      const p = pointAt(track, d);
+      const side = rng() > 0.5 ? 1 : -1;
+      const off = track.def.width / 2 + 55 + rng() * 60;
+      const nx = -Math.sin(p.angle) * side;
+      const ny = Math.cos(p.angle) * side;
+      items.push({
+        x: p.x + nx * off, y: p.y + ny * off,
+        kind: 'billboard', size: 70 + rng() * 50, rot: p.angle + Math.PI / 2,
+        lit: rng(),
+      });
+    }
+    // Street lights: a pole + a light pool on the road, alternating sides.
+    for (let d = 60; d < L; d += 130 + rng() * 60) {
+      const p = pointAt(track, d);
+      const side = (Math.floor(d / 130) % 2 === 0) ? 1 : -1;
+      const off = track.def.width / 2 + 18;
+      const nx = -Math.sin(p.angle) * side;
+      const ny = Math.cos(p.angle) * side;
+      items.push({
+        x: p.x + nx * off, y: p.y + ny * off,
+        kind: 'streetlight', size: 26, rot: p.angle,
+        lit: 0.5 + rng() * 0.5,
+      });
+    }
+  }
   return items;
+}
+
+// --- static layer (pre-rendered once per race) -------------------------------
+// The sky, the track and all decor are baked into one offscreen canvas.
+// Per-frame work is then a single drawImage + the moving cars/particles.
+
+const staticCache = new WeakMap();
+let noiseCanvas = null;
+
+function getNoise() {
+  if (noiseCanvas) return noiseCanvas;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000000';
+  g.fillRect(0, 0, 128, 128);
+  const rng = makeRng(424242);
+  for (let i = 0; i < 900; i += 1) {
+    const v = Math.floor(rng() * 70);
+    g.fillStyle = `rgba(${v + 40},${v + 45},${v + 60},${0.25 + rng() * 0.5})`;
+    g.fillRect(Math.floor(rng() * 128), Math.floor(rng() * 128), 1 + Math.floor(rng() * 2), 1 + Math.floor(rng() * 2));
+  }
+  noiseCanvas = c;
+  return c;
 }
 
 function tracePath(ctx, track) {
@@ -93,54 +246,84 @@ function tracePath(ctx, track) {
   ctx.closePath();
 }
 
-/** Draw the world: background, track, decor, skids, cars, particles. */
-export function drawWorld(ctx, race, cam, fx, viewW, viewH, time) {
+function buildStaticLayer(race) {
   const track = race.track;
   const def = track.def;
-  ctx.save();
-  ctx.fillStyle = def.sky;
-  ctx.fillRect(0, 0, viewW, viewH);
-  ctx.translate(viewW / 2, viewH / 2);
-  ctx.scale(cam.zoom, cam.zoom);
-  ctx.translate(-cam.x, -cam.y);
+  const c = document.createElement('canvas');
+  c.width = 3200;
+  c.height = 2400;
+  const ctx = c.getContext('2d');
+
+  // Night sky: a subtle vertical gradient, not a flat fill.
+  const sky = ctx.createLinearGradient(0, 0, 0, 2400);
+  sky.addColorStop(0, def.sky);
+  sky.addColorStop(1, '#03040a');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 3200, 2400);
 
   // Stars / sky specks for the night tracks.
   if (def.id !== 'desert-rush') {
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    for (let i = 0; i < 90; i += 1) {
+    for (let i = 0; i < 220; i += 1) {
       const sx = ((i * 373) % 3200);
       const sy = ((i * 911) % 2400);
       ctx.fillRect(sx, sy, 2, 2);
     }
   }
 
-  // Trackside decor.
-  for (const d of race.decor) drawDecor(ctx, d, def, time);
+  // Trackside decor (buildings, billboards, street lights, light pools).
+  for (const d of race.decor) drawDecor(ctx, d, def, 0);
 
-  // Track: neon glow edge, asphalt, inner road, centre dashes.
+  // Kerb: red-white band at the track edge. White base, red dashes over
+  // it, then the asphalt covers the middle so only the outer band shows.
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   tracePath(ctx, track);
-  ctx.strokeStyle = def.color;
-  ctx.globalAlpha = 0.35;
-  ctx.lineWidth = track.def.width + 22;
+  ctx.strokeStyle = '#e8e8e8';
+  ctx.lineWidth = track.def.width + 18;
   ctx.stroke();
-  ctx.globalAlpha = 1;
+  tracePath(ctx, track);
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = track.def.width + 18;
+  // 'butt' caps: round caps extend half the lineWidth (139u) past each
+  // dash end and swallow the 36u gaps, turning the kerb solid red.
+  ctx.lineCap = 'butt';
+  ctx.setLineDash([36, 36]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.lineCap = 'round';
+
+  // Asphalt: dark base stroke, noise texture stroked on (a patterned
+  // stroke, so the texture stays on the road and never fills the infield),
+  // then a slightly lighter inner road.
   tracePath(ctx, track);
   ctx.strokeStyle = '#232a3d';
   ctx.lineWidth = track.def.width;
   ctx.stroke();
+  const noise = ctx.createPattern(getNoise(), 'repeat');
   tracePath(ctx, track);
-  ctx.strokeStyle = '#2c3550';
-  ctx.lineWidth = track.def.width - 14;
-  ctx.stroke();
-  // Neon edge lines.
-  tracePath(ctx, track);
-  ctx.strokeStyle = def.color;
-  ctx.globalAlpha = 0.9;
-  ctx.lineWidth = 4;
+  ctx.strokeStyle = noise;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = track.def.width;
   ctx.stroke();
   ctx.globalAlpha = 1;
+  tracePath(ctx, track);
+  ctx.strokeStyle = '#2b3350';
+  ctx.lineWidth = track.def.width - 14;
+  ctx.stroke();
+
+  // Neon edge lines (controlled glow: a soft wide pass + a crisp line).
+  tracePath(ctx, track);
+  ctx.strokeStyle = def.color;
+  ctx.globalAlpha = 0.22;
+  ctx.lineWidth = 10;
+  ctx.stroke();
+  ctx.globalAlpha = 0.9;
+  tracePath(ctx, track);
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
   // Centre dashes.
   tracePath(ctx, track);
   ctx.strokeStyle = 'rgba(255,255,255,0.28)';
@@ -164,6 +347,80 @@ export function drawWorld(ctx, race, cam, fx, viewW, viewH, time) {
   // Start/finish: checkered band + glowing line.
   drawStartLine(ctx, track);
 
+  // Light pools under the street lights, baked in (additive, low alpha so
+  // they never wash out the markings).
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const d of race.decor) {
+    if (d.kind !== 'streetlight') continue;
+    const g = ctx.createRadialGradient(d.x, d.y, 4, d.x, d.y, 110);
+    g.addColorStop(0, `rgba(253,224,130,${0.10 * d.lit})`);
+    g.addColorStop(1, 'rgba(253,224,130,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, 110, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  return c;
+}
+
+function getStaticLayer(race) {
+  let layer = staticCache.get(race);
+  if (!layer) {
+    layer = buildStaticLayer(race);
+    staticCache.set(race, layer);
+  }
+  return layer;
+}
+
+/** Draw the world: static layer, skids, cars, particles, weather. */
+// Pre-rendered vignette, one canvas per viewport size (the gradient is
+// static, so there is no reason to rasterise it 60 times a second).
+const vignetteCache = new Map();
+function getVignette(viewW, viewH) {
+  const key = `${viewW}x${viewH}`;
+  let v = vignetteCache.get(key);
+  if (v) return v;
+  v = document.createElement('canvas');
+  v.width = viewW; v.height = viewH;
+  const c = v.getContext('2d');
+  const g = c.createRadialGradient(
+    viewW / 2, viewH / 2, Math.min(viewW, viewH) * 0.42,
+    viewW / 2, viewH / 2, Math.max(viewW, viewH) * 0.72,
+  );
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.34)');
+  c.fillStyle = g;
+  c.fillRect(0, 0, viewW, viewH);
+  vignetteCache.set(key, v);
+  return v;
+}
+
+export function drawWorld(ctx, race, cam, fx, viewW, viewH, time) {
+  const track = race.track;
+  const def = track.def;
+  ctx.save();
+  ctx.fillStyle = def.sky;
+  ctx.fillRect(0, 0, viewW, viewH);
+  ctx.translate(viewW / 2, viewH / 2);
+  ctx.scale(cam.zoom, cam.zoom);
+  ctx.translate(-cam.x, -cam.y);
+
+  // Static layer (sky + track + decor): blit only the visible world
+  // region. Blitting the whole 3200x2400 canvas scaled x2.5 each frame
+  // cost ~15 fps in the headless shell; the source-rect blit samples
+  // only the ~760x430 world units actually on screen.
+  const layer = getStaticLayer(race);
+  const visW = viewW / cam.zoom, visH = viewH / cam.zoom;
+  let sx = cam.x - visW / 2, sy = cam.y - visH / 2, sw = visW, sh = visH;
+  if (sx < 0) { sw += sx; sx = 0; }
+  if (sy < 0) { sh += sy; sy = 0; }
+  if (sx + sw > layer.width) sw = layer.width - sx;
+  if (sy + sh > layer.height) sh = layer.height - sy;
+  if (sw > 0 && sh > 0) ctx.drawImage(layer, sx, sy, sw, sh, sx, sy, sw, sh);
+
   // Skid marks.
   for (const s of fx.skids) {
     ctx.fillStyle = `rgba(8,8,14,${s.a.toFixed(2)})`;
@@ -176,12 +433,14 @@ export function drawWorld(ctx, race, cam, fx, viewW, viewH, time) {
   const order = [...race.cars].sort((a, b) => a.progress - b.progress);
   for (const car of order) drawCar(ctx, car, time);
 
-  // Particles.
+  // Particles (smoke grows as it ages, sparks stay small and bright).
   for (const p of fx.parts) {
-    ctx.globalAlpha = clamp(p.life / p.max, 0, 1) * 0.8;
+    const frac = clamp(p.life / p.max, 0, 1);
+    ctx.globalAlpha = (p.kind === 'smoke' ? frac * 0.5 : frac * 0.9);
     ctx.fillStyle = p.color;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size * (1.6 - p.life / p.max), 0, Math.PI * 2);
+    const r = p.kind === 'smoke' ? p.size * (2.2 - frac) : p.size;
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
@@ -189,6 +448,12 @@ export function drawWorld(ctx, race, cam, fx, viewW, viewH, time) {
   // Weather overlay in world space.
   drawWeather(ctx, race, cam, time, viewW, viewH);
   ctx.restore();
+
+  // Cinematic vignette (screen space, under the HUD): darkens the edges
+  // so the eye goes to the car and the road ahead. Pre-rendered once per
+  // viewport size and blitted — a per-frame full-screen radial gradient
+  // fill cost several fps in the software renderer.
+  ctx.drawImage(getVignette(viewW, viewH), 0, 0);
 
   // Speed lines in screen space when the player is flat out.
   const player = race.cars[0];
@@ -215,8 +480,48 @@ function drawDecor(ctx, d, def, time) {
   ctx.save();
   ctx.translate(d.x, d.y);
   ctx.rotate(d.rot);
-  if (def.id === 'neon-city') {
-    // Building block with a grid of lit windows.
+  if (d.kind === 'billboard') {
+    // Pole + a glowing screen. The screen carries one word of the city's
+    // vocabulary, so the billboard reads as a billboard, not a coloured box.
+    ctx.fillStyle = '#0b0f1e';
+    ctx.fillRect(-4, -6, 8, 60);
+    ctx.fillStyle = '#0d1226';
+    ctx.fillRect(-d.size / 2, -d.size * 0.42, d.size, d.size * 0.42);
+    ctx.strokeStyle = def.accent;
+    ctx.globalAlpha = 0.8;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-d.size / 2, -d.size * 0.42, d.size, d.size * 0.42);
+    ctx.globalAlpha = 1;
+    const words = ['VELOCITY', 'NEON', 'TURBO', 'DRIFT', 'OVERDRIVE'];
+    const word = words[Math.floor(d.lit * words.length) % words.length];
+    ctx.fillStyle = def.accent;
+    ctx.font = `800 ${Math.round(d.size * 0.16)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(word, 0, -d.size * 0.21);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.font = `700 ${Math.round(d.size * 0.09)}px system-ui, sans-serif`;
+    ctx.fillText('NIGHT GP', 0, -d.size * 0.21 + d.size * 0.13);
+    ctx.restore();
+    return;
+  }
+  if (d.kind === 'streetlight') {
+    // Pole + head. The light pool itself is baked into the static layer.
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-2, -d.size / 2, 4, d.size);
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.arc(0, -d.size / 2, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(253,230,138,0.35)';
+    ctx.beginPath();
+    ctx.arc(0, -d.size / 2, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (def.id === 'neon-city' || def.id === 'nightfall') {
+    // Building block with a grid of lit windows + a lit roof edge.
     ctx.fillStyle = '#0d1226';
     ctx.fillRect(-d.size / 2, -d.size / 2, d.size, d.size);
     ctx.strokeStyle = def.accent;
@@ -224,12 +529,12 @@ function drawDecor(ctx, d, def, time) {
     ctx.lineWidth = 2;
     ctx.strokeRect(-d.size / 2, -d.size / 2, d.size, d.size);
     ctx.globalAlpha = 1;
-    const rows = 3;
-    const cols = 3;
+    const rows = 4;
+    const cols = 4;
     for (let r = 0; r < rows; r += 1) {
       for (let c = 0; c < cols; c += 1) {
-        const lit = ((d.lit * 7 + r * 3 + c) % 1) > 0.45;
-        ctx.fillStyle = lit ? '#7dd3fc' : '#1e293b';
+        const lit = ((d.lit * 7 + r * 3 + c) % 1) > 0.42;
+        ctx.fillStyle = lit ? (r % 2 === 0 ? '#7dd3fc' : '#fbbf24') : '#1e293b';
         ctx.fillRect(
           -d.size / 2 + 7 + c * ((d.size - 14) / cols),
           -d.size / 2 + 7 + r * ((d.size - 14) / rows),
@@ -238,6 +543,11 @@ function drawDecor(ctx, d, def, time) {
         );
       }
     }
+    // Roof edge light so the block reads as a building at night.
+    ctx.fillStyle = def.accent;
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(-d.size / 2, -d.size / 2, d.size, 3);
+    ctx.globalAlpha = 1;
   } else if (def.id === 'desert-rush') {
     // Dune + a proper cactus: one trunk, two arms.
     ctx.fillStyle = '#3d2b12';
@@ -297,56 +607,163 @@ function drawStartLine(ctx, track) {
   ctx.restore();
 }
 
-/** One car: underglow, body by silhouette, cockpit, spoiler, headlights. */
+/**
+ * One car: a detailed modern sport car — soft shadow, paint gradient with
+ * a reflection stripe, windshield + roof, headlights with a light cone,
+ * taillights, four wheels with spin, neon underglow, exhaust flame.
+ * The car is drawn pointing +x (its heading); the camera handles the rest.
+ */
 export function drawCar(ctx, car, time) {
   const spec = car.spec;
-  const dims = {
-    gt: [46, 24], sleek: [52, 22], wide: [44, 28], boxy: [44, 26],
-  }[spec.shape] || [46, 24];
-  const [len, wid] = dims;
+  const [len, wid] = carDims(spec.shape);
+  const halfL = len / 2;
+  const halfW = wid / 2;
   ctx.save();
   ctx.translate(car.x, car.y);
   ctx.rotate(car.angle);
-  // Underglow.
+
+  // Soft shadow (offset down-right, no shadowBlur — it is slow per frame).
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.beginPath();
+  ctx.ellipse(4, 6, halfL * 0.95, halfW * 0.9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Underglow (neon identity; brighter during overdrive).
   ctx.globalAlpha = car.overdrive > 0 ? 0.85 : 0.4;
   ctx.fillStyle = spec.color;
   ctx.beginPath();
-  ctx.ellipse(0, 0, len * 0.62, wid * 0.72, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, halfL * 0.72, halfW * 0.85, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 1;
-  // Body.
-  const grad = ctx.createLinearGradient(0, -wid / 2, 0, wid / 2);
-  grad.addColorStop(0, spec.color);
-  grad.addColorStop(1, spec.dark);
-  ctx.fillStyle = grad;
-  roundRect(ctx, -len / 2, -wid / 2, len, wid, 8);
+
+  // Headlight cone: a soft wedge of light on the road ahead (night).
+  // Very low alpha so it never hides the road markings.
+  const cone = ctx.createLinearGradient(halfL, 0, halfL + 190, 0);
+  cone.addColorStop(0, 'rgba(254,249,195,0.14)');
+  cone.addColorStop(1, 'rgba(254,249,195,0)');
+  ctx.fillStyle = cone;
+  ctx.beginPath();
+  ctx.moveTo(halfL - 4, -halfW * 0.28);
+  ctx.lineTo(halfL + 190, -halfW * 1.1);
+  ctx.lineTo(halfL + 190, halfW * 1.1);
+  ctx.lineTo(halfL - 4, halfW * 0.28);
+  ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+
+  // Body: a sport-car silhouette — tapered nose, flared rear, flat sides.
+  const body = ctx.createLinearGradient(0, -halfW, 0, halfW);
+  body.addColorStop(0, spec.color);
+  body.addColorStop(0.55, spec.color);
+  body.addColorStop(1, spec.dark);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(halfL, 0);
+  ctx.quadraticCurveTo(halfL * 0.82, -halfW * 0.62, halfL * 0.42, -halfW * 0.86);
+  ctx.quadraticCurveTo(halfL * 0.1, -halfW, -halfL * 0.55, -halfW * 0.92);
+  ctx.quadraticCurveTo(-halfL * 0.95, -halfW * 0.9, -halfL, -halfW * 0.72);
+  ctx.lineTo(-halfL, halfW * 0.72);
+  ctx.quadraticCurveTo(-halfL * 0.95, halfW * 0.9, -halfL * 0.55, halfW * 0.92);
+  ctx.quadraticCurveTo(halfL * 0.1, halfW, halfL * 0.42, halfW * 0.86);
+  ctx.quadraticCurveTo(halfL * 0.82, halfW * 0.62, halfL, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  // Cockpit + windshield.
+
+  // Paint reflection: a bright stripe along the upper flank.
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(halfL * 0.55, -halfW * 0.62);
+  ctx.quadraticCurveTo(halfL * 0.1, -halfW * 0.78, -halfL * 0.6, -halfW * 0.72);
+  ctx.stroke();
+
+  // Roof + windshield + rear window.
   ctx.fillStyle = '#0b1020';
-  roundRect(ctx, -len * 0.18, -wid * 0.32, len * 0.34, wid * 0.64, 5);
+  roundRect(ctx, -halfL * 0.28, -halfW * 0.42, halfL * 0.52, halfW * 0.84, 6);
   ctx.fill();
-  ctx.fillStyle = 'rgba(125,211,252,0.85)';
-  roundRect(ctx, len * 0.1, -wid * 0.28, len * 0.08, wid * 0.56, 3);
+  ctx.fillStyle = 'rgba(125,211,252,0.9)';
+  roundRect(ctx, halfL * 0.16, -halfW * 0.36, halfL * 0.1, halfW * 0.72, 3);
   ctx.fill();
+  ctx.fillStyle = 'rgba(125,211,252,0.45)';
+  roundRect(ctx, -halfL * 0.28, -halfW * 0.36, halfL * 0.07, halfW * 0.72, 3);
+  ctx.fill();
+
   // Spoiler.
   ctx.fillStyle = spec.dark;
-  ctx.fillRect(-len / 2 - 2, -wid / 2 - 2, 5, wid + 4);
-  // Headlights.
+  ctx.fillRect(-halfL - 3, -halfW - 2, 6, wid + 4);
+  ctx.fillStyle = spec.color;
+  ctx.fillRect(-halfL - 3, -halfW - 2, 6, 3);
+  ctx.fillRect(-halfL - 3, halfW - 1, 6, 3);
+
+  // Wheels: dark tyres + hub + a spoke that spins with distance travelled.
+  const wheelR = 6; // wheel radius in world units (for the spin rate)
+  const spin = (car.distance || 0) / wheelR;
+  const wheelPos = [
+    [halfL * 0.62, -halfW * 0.92, 1], [halfL * 0.62, halfW * 0.92, 1],
+    [-halfL * 0.62, -halfW * 0.92, 0], [-halfL * 0.62, halfW * 0.92, 0],
+  ];
+  for (const [wx, wy] of wheelPos) {
+    ctx.save();
+    ctx.translate(wx, wy);
+    ctx.fillStyle = '#0a0a0f';
+    roundRect(ctx, -7, -4.5, 14, 9, 3);
+    ctx.fill();
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(spin) * 2.6, Math.sin(spin) * 2.6);
+    ctx.lineTo(-Math.cos(spin) * 2.6, -Math.sin(spin) * 2.6);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Headlights: two bright lamps at the nose.
   ctx.fillStyle = '#fef9c3';
   ctx.beginPath();
-  ctx.arc(len / 2 - 2, -wid / 2 + 5, 2.5, 0, Math.PI * 2);
-  ctx.arc(len / 2 - 2, wid / 2 - 5, 2.5, 0, Math.PI * 2);
+  ctx.arc(halfL - 4, -halfW * 0.55, 3.4, 0, Math.PI * 2);
+  ctx.arc(halfL - 4, halfW * 0.55, 3.4, 0, Math.PI * 2);
   ctx.fill();
-  // Overdrive flame.
+  ctx.fillStyle = 'rgba(254,249,195,0.5)';
+  ctx.beginPath();
+  ctx.arc(halfL - 4, -halfW * 0.55, 6, 0, Math.PI * 2);
+  ctx.arc(halfL - 4, halfW * 0.55, 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Taillights: a red strip across the rear.
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(-halfL - 1, -halfW * 0.62, 3, halfW * 1.24);
+  ctx.fillStyle = 'rgba(239,68,68,0.4)';
+  ctx.fillRect(-halfL - 3, -halfW * 0.62, 2, halfW * 1.24);
+
+  // Exhaust flame (overdrive): two-layer, flickering — outer orange,
+  // inner yellow-white. The cyan underglow keeps the neon identity.
   if (car.overdrive > 0) {
-    ctx.fillStyle = '#67e8f9';
+    const flick = 14 + Math.random() * 14;
+    ctx.fillStyle = '#fb923c';
     ctx.beginPath();
-    ctx.moveTo(-len / 2 - 2, -6);
-    ctx.lineTo(-len / 2 - 16 - Math.random() * 10, 0);
-    ctx.lineTo(-len / 2 - 2, 6);
+    ctx.moveTo(-halfL - 2, -7);
+    ctx.lineTo(-halfL - flick - 8, 0);
+    ctx.lineTo(-halfL - 2, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(-halfL - 2, -4.5);
+    ctx.lineTo(-halfL - flick * 0.62, 0);
+    ctx.lineTo(-halfL - 2, 4.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(-halfL - 2, -2.5);
+    ctx.lineTo(-halfL - flick * 0.32, 0);
+    ctx.lineTo(-halfL - 2, 2.5);
     ctx.closePath();
     ctx.fill();
   }
@@ -354,7 +771,7 @@ export function drawCar(ctx, car, time) {
   // Player marker.
   if (car.isPlayer) {
     ctx.save();
-    ctx.translate(car.x, car.y - 34);
+    ctx.translate(car.x, car.y - halfL - 22);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(0, 8);
@@ -362,7 +779,7 @@ export function drawCar(ctx, car, time) {
     ctx.lineTo(7, -4);
     ctx.closePath();
     ctx.fill();
-    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.font = '700 12px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('YOU', 0, -8);
     ctx.restore();

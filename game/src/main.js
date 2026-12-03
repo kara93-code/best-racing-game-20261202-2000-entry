@@ -10,12 +10,12 @@ import {
   playerStanding, lapWeather,
 } from './race.js';
 import { stepCar, collideCars } from './physics.js';
-import { driveAI } from './ai.js';
+import { driveAI, autopilot } from './ai.js';
 import { makeInput, raceInput, endFrame } from './input.js';
 import { makeAudio } from './audio.js';
 import {
   makeCamera, updateCamera, makeEffects, buildDecor, drawWorld,
-  stepEffects, addSkid, addParticles,
+  stepEffects, addSkid, addParticles, addSmoke, addSparks,
 } from './render.js';
 import {
   drawHUD, drawCountdown, drawMenu, drawCarSelect, drawGarage, drawPlan,
@@ -166,6 +166,9 @@ function primaryAction() {
 // --- shot mode -----------------------------------------------------------------
 const params = new URLSearchParams(location.search);
 const shotName = params.get('shot');
+// Test hook (fps measurement only): ?autodrive=1 starts a race at once with
+// the autopilot driving the player. Never set by the shipped game.
+const autoDrive = params.get('autodrive') === '1';
 if (shotName) {
   const staged = stageShot(shotName);
   season = staged.season;
@@ -174,6 +177,13 @@ if (shotName) {
   cam = staged.cam;
   flash = staged.flash;
   frozen = true;
+  screen = 'race';
+}
+
+// --- autodrive test mode -------------------------------------------------------
+// (see above) — start a race at once, autopilot on the wheel.
+if (autoDrive && !shotName) {
+  createRace();
   screen = 'race';
 }
 
@@ -194,7 +204,7 @@ function stepRaceFrame(dt) {
   if (race.state !== 'racing') return;
   const cars = race.cars;
   const player = cars[0];
-  const pInput = raceInput(input);
+  const pInput = autoDrive ? autopilot(player, race.track, 0.8, season.upgrades) : raceInput(input);
   for (let i = 0; i < cars.length; i += 1) {
     const car = cars[i];
     const lap = Math.max(1, Math.min(3, car.lap));
@@ -209,12 +219,11 @@ function stepRaceFrame(dt) {
     if (cev.wallScrape) addParticles(fx, 'spark', car.x, car.y, car.angle + Math.PI, 4, '#fbbf24');
     if (car.drifting) {
       addSkid(fx, car);
-      if (Math.random() < 0.4) {
-        addParticles(fx, 'smoke', car.x - Math.cos(car.angle) * 14, car.y - Math.sin(car.angle) * 14, car.angle + Math.PI, 1, 'rgba(148,163,184,0.5)');
-      }
+      addSmoke(fx, car, 2);
+      addSparks(fx, car, 2);
     }
     if (cev.overdriveFired) {
-      addParticles(fx, 'flame', car.x, car.y, car.angle, 12, '#67e8f9');
+      addParticles(fx, 'flame', car.x, car.y, car.angle, 12, '#fb923c');
       if (i === 0) audio.overdrive();
     }
   }

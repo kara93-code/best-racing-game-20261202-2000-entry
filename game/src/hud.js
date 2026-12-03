@@ -60,93 +60,95 @@ function bar(ctx, x, y, w, h, frac, color) {
 }
 
 // --- in-race HUD ------------------------------------------------------------
+// --- in-race HUD (R2: modern simulator layout, 1920x1080 native) ------------
 export function drawHUD(ctx, race, season, W, H, time, flash) {
-  const s = scale(W, H);
+  // HUD scale: native at 1920x1080, proportional below that.
+  const hs = Math.min(W / 1920, H / 1080);
   const st = playerStanding(race);
   const player = race.cars[0];
   const weather = race.weatherNow || lapWeather(race, st.lap);
 
-  // Top-left: lap + position.
-  panel(ctx, 14, 14, 168 * s, 86 * s, 0.66);
+  // Top-left: lap + position (big, readable at a glance).
+  panel(ctx, 24, 24, 250 * hs, 118 * hs, 0.72);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#e2f5ff';
-  ctx.font = `800 ${Math.round(30 * s)}px system-ui, sans-serif`;
-  ctx.fillText(`LAP ${st.lap}/${LAPS_PER_RACE}`, 26, 48 * s);
-  ctx.font = `700 ${Math.round(20 * s)}px system-ui, sans-serif`;
+  ctx.font = `800 ${Math.round(44 * hs)}px system-ui, sans-serif`;
+  ctx.fillText(`LAP ${st.lap}/${LAPS_PER_RACE}`, 40, 72 * hs);
+  ctx.font = `800 ${Math.round(34 * hs)}px system-ui, sans-serif`;
   ctx.fillStyle = st.position === 1 ? '#facc15' : '#a5f3fc';
-  ctx.fillText(`P${st.position}/${st.total}`, 26, 78 * s);
+  ctx.fillText(`P${st.position}/${st.total}`, 40, 116 * hs);
 
-  // Top-center: series + goal.
+  // Top-center: series + goal + race timer + best lap (backed by a panel
+  // so it stays readable over buildings and dunes).
+  panel(ctx, W / 2 - 230 * hs, 16, 460 * hs, 136 * hs, 0.72);
   ctx.textAlign = 'center';
-  ctx.font = `700 ${Math.round(15 * s)}px system-ui, sans-serif`;
+  ctx.font = `800 ${Math.round(22 * hs)}px system-ui, sans-serif`;
   ctx.fillStyle = '#e2f5ff';
-  ctx.fillText(race.series.name, W / 2, 32 * s);
-  ctx.font = `${Math.round(13 * s)}px system-ui, sans-serif`;
+  ctx.fillText(race.series.name, W / 2, 48 * hs);
+  ctx.font = `700 ${Math.round(18 * hs)}px system-ui, sans-serif`;
   ctx.fillStyle = race.trackDef.color;
-  ctx.fillText(race.trackDef.goal.text, W / 2, 52 * s);
+  ctx.fillText(race.trackDef.goal.text, W / 2, 76 * hs);
+  ctx.font = `800 ${Math.round(34 * hs)}px system-ui, sans-serif`;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(fmtTime(race.time), W / 2, 116 * hs);
+  ctx.font = `700 ${Math.round(18 * hs)}px system-ui, sans-serif`;
+  ctx.fillStyle = '#a5f3fc';
+  ctx.fillText(`BEST ${player.lapTimes.length ? fmtLap(Math.min(...player.lapTimes)) : '--.---'}`, W / 2, 140 * hs);
 
-  // Top-right: speed.
-  panel(ctx, W - 182 * s, 14, 168 * s, 86 * s, 0.66);
+  // Top-right: minimap.
+  drawMinimap(ctx, race, W - 24 - 280 * hs, 24, 280 * hs, 168 * hs);
+
+  // Bottom-right: big speedometer (simulator style).
+  panel(ctx, W - 24 - 330 * hs, H - 24 - 220 * hs, 330 * hs, 220 * hs, 0.72);
+  ctx.textAlign = 'left';
+  ctx.font = `700 ${Math.round(16 * hs)}px system-ui, sans-serif`;
+  ctx.fillStyle = '#a5f3fc';
+  ctx.fillText('SPEED', W - 24 - 306 * hs, H - 24 - 196 * hs);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffffff';
-  ctx.font = `800 ${Math.round(34 * s)}px system-ui, sans-serif`;
-  ctx.fillText(`${Math.round(Math.abs(player.speed) * KMH)}`, W - 26, 50 * s);
-  ctx.font = `700 ${Math.round(14 * s)}px system-ui, sans-serif`;
+  ctx.font = `800 ${Math.round(108 * hs)}px system-ui, sans-serif`;
+  ctx.fillText(`${Math.round(Math.abs(player.speed) * KMH)}`, W - 48, H - 90 * hs);
+  ctx.font = `700 ${Math.round(22 * hs)}px system-ui, sans-serif`;
   ctx.fillStyle = '#a5f3fc';
-  ctx.fillText('km/h', W - 26, 74 * s);
-  bar(ctx, W - 170 * s, 86 * s, 144 * s, 6, Math.abs(player.speed) / (player.spec.top * 1.35), '#22d3ee');
+  ctx.fillText('km/h', W - 48, H - 58 * hs);
+  bar(ctx, W - 24 - 306 * hs, H - 24 - 48 * hs, 282 * hs, 10, Math.abs(player.speed) / (player.spec.top * 1.35), '#22d3ee');
 
-  // Minimap under the speed.
-  drawMinimap(ctx, race, W - 182 * s, 112 * s, 168 * s, 104 * s);
-
-  // Bottom-left: drift energy + overdrive.
-  panel(ctx, 14, H - 96 * s, 250 * s, 82 * s, 0.66);
+  // Bottom-left: nitro / overdrive meter + drift score + weather grip.
+  // The chain is visible: drift fills the bar, the bar fires overdrive,
+  // weather changes the grip shown here (G11, on the HUD, not a new system).
+  panel(ctx, 24, H - 24 - 150 * hs, 420 * hs, 150 * hs, 0.72);
   ctx.textAlign = 'left';
-  ctx.font = `700 ${Math.round(13 * s)}px system-ui, sans-serif`;
+  ctx.font = `800 ${Math.round(20 * hs)}px system-ui, sans-serif`;
   ctx.fillStyle = '#a5f3fc';
-  ctx.fillText('DRIFT ENERGY', 26, H - 70 * s);
-  bar(ctx, 26, H - 60 * s, 226 * s, 12, player.energy / 100, '#a3e635');
-  ctx.font = `700 ${Math.round(14 * s)}px system-ui, sans-serif`;
+  ctx.fillText('OVERDRIVE', 40, H - 24 - 118 * hs);
+  bar(ctx, 40, H - 24 - 104 * hs, 388 * hs, 18, player.energy / 100, player.energy >= 100 ? '#facc15' : '#a3e635');
+  ctx.font = `700 ${Math.round(22 * hs)}px system-ui, sans-serif`;
   if (player.overdrive > 0) {
     ctx.fillStyle = '#67e8f9';
-    ctx.fillText(`OVERDRIVE ${player.overdrive.toFixed(1)}s`, 26, H - 26 * s);
+    ctx.fillText(`OVERDRIVE ${player.overdrive.toFixed(1)}s`, 40, H - 24 - 58 * hs);
   } else if (player.energy >= 100) {
     ctx.fillStyle = (Math.floor(time * 4) % 2 === 0) ? '#facc15' : '#ffffff';
-    ctx.fillText('OVERDRIVE READY — press X', 26, H - 26 * s);
+    ctx.fillText('OVERDRIVE READY — press X', 40, H - 24 - 58 * hs);
   } else if (player.overdriveCd > 0) {
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(`OVERDRIVE ${Math.ceil(player.overdriveCd)}s`, 26, H - 26 * s);
+    ctx.fillText(`OVERDRIVE ${Math.ceil(player.overdriveCd)}s`, 40, H - 24 - 58 * hs);
   } else {
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(`DRIFT ${Math.round(player.driftScore)} pts`, 26, H - 26 * s);
+    ctx.fillText(`DRIFT ${Math.round(player.driftScore)} pts`, 40, H - 24 - 58 * hs);
   }
-
-  // Bottom-right: time, best lap, weather.
-  panel(ctx, W - 264 * s, H - 96 * s, 250 * s, 82 * s, 0.66);
-  ctx.textAlign = 'right';
-  ctx.font = `700 ${Math.round(13 * s)}px system-ui, sans-serif`;
-  ctx.fillStyle = '#a5f3fc';
-  ctx.fillText('TIME', W - 150 * s, H - 70 * s);
-  ctx.fillStyle = '#e2f5ff';
-  ctx.font = `700 ${Math.round(16 * s)}px system-ui, sans-serif`;
-  ctx.fillText(fmtTime(race.time), W - 26, H - 70 * s);
-  ctx.font = `700 ${Math.round(13 * s)}px system-ui, sans-serif`;
-  ctx.fillStyle = '#a5f3fc';
-  ctx.fillText('BEST', W - 150 * s, H - 44 * s);
-  ctx.fillStyle = '#e2f5ff';
-  ctx.fillText(player.lapTimes.length ? fmtLap(Math.min(...player.lapTimes)) : '--.---', W - 26, H - 44 * s);
+  ctx.font = `700 ${Math.round(17 * hs)}px system-ui, sans-serif`;
   ctx.fillStyle = weather.name === 'CLEAR' ? '#34d399' : '#fbbf24';
-  ctx.fillText(`${weather.name} · grip ${Math.round(weather.gripMul * 100)}%`, W - 26, H - 26 * s);
+  ctx.fillText(`${weather.name} · grip ${Math.round(weather.gripMul * 100)}%`, 40, H - 24 - 30 * hs);
 
-  // Centre flash (lap done / finish).
+  // Centre flash (lap done / finish / GO!).
   if (flash && flash.until > time) {
     ctx.textAlign = 'center';
-    title(ctx, flash.text, W / 2, H * 0.3, 44, flash.color || '#facc15', s);
+    title(ctx, flash.text, W / 2, H * 0.3, 64, flash.color || '#facc15', hs);
     if (flash.sub) {
-      ctx.font = `700 ${Math.round(18 * s)}px system-ui, sans-serif`;
+      ctx.font = `700 ${Math.round(24 * hs)}px system-ui, sans-serif`;
       ctx.fillStyle = '#e2f5ff';
-      ctx.fillText(flash.sub, W / 2, H * 0.3 + 34 * s);
+      ctx.fillText(flash.sub, W / 2, H * 0.3 + 44 * hs);
     }
   }
 }
