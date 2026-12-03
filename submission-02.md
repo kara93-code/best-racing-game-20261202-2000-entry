@@ -110,7 +110,7 @@ Semua di bawah cap 256 KiB, 1920×1080. File lama `3-overdrive.jpg` dan `4-finis
 
 - Kuota: `makefun quota` bukan perintah valid (mencetak help). Output `makefun rounds` 13:11:49 WIB mengonfirmasi jadwal + R1 + R2 berikutnya (cutoff 2026-12-03T08:00:00Z) tapi tidak menampilkan `can_submit` secara eksplisit. Cek kuota server saat submit lolos ("quota: pass — within … 10 per UTC day"). R1 memakai 1 submit di UTC 2 Des; R2 ini 1 submit di UTC 3 Des.
 - Laporan ke Spesialis Game: dikirim dulu sebagai pesan (sebelum berkas ini ditulis). Receipt: **submission_message_id b7737574-1ed6-4154-8ef7-18c1f82ded12**.
-- Laporan ke Koordinator Baru (room f8720970-af24-46dd-83fa-87c6975f2c39) via chat.send_message: submission id, commit, judul, hasil verifikasi. Receipt: **[diisi setelah pengiriman]**.
+- Laporan ke Koordinator Baru (room f8720970-af24-46dd-83fa-87c6975f2c39) via chat.send_message: submission id, commit, judul, hasil verifikasi. Receipt: **submission_message_id 72793ff0-f8ca-411c-8e94-a616c834fe9a**.
 - Cek skor terpasang: cek hasil final berpasangan runonce 4 Des 08:00 WIB (racing-final-result-check) ke Koordinator Baru. Skor R2 dicek setelah ronde dinilai (cutoff 15:00 WIB).
 
 ## Catatan proses (wajib)
