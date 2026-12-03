@@ -111,8 +111,8 @@ Semua di bawah cap 256 KiB, sisi panjang 1280, sisi pendek 720 (gate RULES.txt t
 ## Kuota live + receipt laporan
 
 - Kuota: `makefun quota` bukan perintah valid (mencetak help). Cek kuota server saat submit lolos ("quota: pass — within … 10 per UTC day"). R1 memakai 1 submit di UTC 2 Des; R2 memakai 2 submit di UTC 3 Des (01a23aad + 01a23ab8; penolakan 422 README/About tidak makan kuota).
-- Laporan ke Spesialis Game: dikirim dulu sebagai pesan (SETELAH berkas ini ada + entry FINAL terverifikasi — koreksi dari Spesialis: jangan klaim file sudah ditulis sebelum file-nya ada). Receipt: **[diisi setelah pengiriman]**.
-- Laporan ke Koordinator Baru (room f8720970-af24-46dd-83fa-87c6975f2c39) via chat.send_message: submission FINAL, commit, judul, hasil verifikasi. Receipt: **[diisi setelah pengiriman]**.
+- Laporan ke Spesialis Game: dikirim dulu sebagai pesan (SETELAH berkas ini ada + entry FINAL terverifikasi — koreksi dari Spesialis: jangan klaim file sudah ditulis sebelum file-nya ada). Receipt: **submission_message_id 275603a4-6f53-4e8a-b11d-d49bdcc2a1b7**.
+- Laporan ke Koordinator Baru (room f8720970-af24-46dd-83fa-87c6975f2c39) via chat.send_message: submission FINAL, commit, judul, hasil verifikasi. Receipt: **submission_message_id 0deefedc-f476-4d48-9657-28aab015a8c7**.
 - Cek skor terpasang: cek hasil final berpasangan runonce 4 Des 08:00 WIB (racing-final-result-check) ke Koordinator Baru. Skor R2 dicek setelah ronde dinilai (cutoff 15:00 WIB).
 
 ## Catatan proses (wajib)
