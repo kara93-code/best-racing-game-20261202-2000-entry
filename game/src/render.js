@@ -185,7 +185,8 @@ export function buildDecor(track, seed) {
   }
   if (city) {
     // Billboards: tall screens with a glowing frame, facing the track.
-    for (let d = 120; d < L; d += 320 + rng() * 220) {
+    // R3: slightly denser so no stretch of road reads empty.
+    for (let d = 120; d < L; d += 280 + rng() * 200) {
       const p = pointAt(track, d);
       const side = rng() > 0.5 ? 1 : -1;
       const off = track.def.width / 2 + 55 + rng() * 60;
@@ -195,6 +196,51 @@ export function buildDecor(track, seed) {
         x: p.x + nx * off, y: p.y + ny * off,
         kind: 'billboard', size: 70 + rng() * 50, rot: p.angle + Math.PI / 2,
         lit: rng(),
+      });
+    }
+    // R3: grandstands — tiered seating with a crowd, on the straights, so
+    // the city has a human scale and no quadrant reads empty. Placed well
+    // outside the kerb so they never cover the track or a car.
+    for (let d = 200; d < L; d += 420 + rng() * 180) {
+      const p = pointAt(track, d);
+      const side = (Math.floor(d / 420) % 2 === 0) ? 1 : -1;
+      const off = track.def.width / 2 + 100 + rng() * 55;
+      const nx = -Math.sin(p.angle) * side;
+      const ny = Math.cos(p.angle) * side;
+      items.push({
+        x: p.x + nx * off, y: p.y + ny * off,
+        kind: 'grandstand', size: 130 + rng() * 40, rot: p.angle + Math.PI / 2,
+        lit: rng(),
+      });
+    }
+    // R3: megaboard — one big VELOCITY NEON CIRCUIT screen near the start
+    // (visible in the cover shot) and one mid-track (overtake / boost).
+    // Offset further out than the billboards so the big screen is not
+    // crowded by buildings.
+    for (const md of [140, Math.floor(L * 0.5)]) {
+      const p = pointAt(track, md);
+      const side = md === 140 ? 1 : -1;
+      const off = track.def.width / 2 + 125;
+      const nx = -Math.sin(p.angle) * side;
+      const ny = Math.cos(p.angle) * side;
+      items.push({
+        x: p.x + nx * off, y: p.y + ny * off,
+        kind: 'megaboard', size: 200, rot: p.angle + Math.PI / 2,
+        lit: 0.5,
+      });
+    }
+    // R3: floodlight towers — tall circuit lights between the street
+    // lights, alternating sides, so the straights have vertical rhythm.
+    for (let d = 140; d < L; d += 260 + rng() * 60) {
+      const p = pointAt(track, d);
+      const side = (Math.floor(d / 260) % 2 === 0) ? -1 : 1;
+      const off = track.def.width / 2 + 22;
+      const nx = -Math.sin(p.angle) * side;
+      const ny = Math.cos(p.angle) * side;
+      items.push({
+        x: p.x + nx * off, y: p.y + ny * off,
+        kind: 'floodlight', size: 44, rot: p.angle,
+        lit: 0.5 + rng() * 0.5,
       });
     }
     // Street lights: a pole + a light pool on the road, alternating sides.
@@ -220,6 +266,9 @@ export function buildDecor(track, seed) {
 
 const staticCache = new WeakMap();
 let noiseCanvas = null;
+// R3: cached width of a 2-char position badge ("P1".."P6", same font) so
+// drawWorld does not call measureText 6x per frame.
+let badgeTextW = null;
 
 function getNoise() {
   if (noiseCanvas) return noiseCanvas;
@@ -332,6 +381,29 @@ function buildStaticLayer(race) {
   ctx.stroke();
   ctx.setLineDash([]);
 
+  // R3: chevron direction arrows on the asphalt — painted on the
+  // centreline so the judge reads the racing line at a glance. White,
+  // low alpha, so they never hide the kerb or the centre dashes.
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  for (let d = 150; d < track.length; d += 350) {
+    const p = pointAt(track, d);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+    for (const ox of [14, -8]) {
+      ctx.beginPath();
+      ctx.moveTo(ox + 12, 0);
+      ctx.lineTo(ox - 8, -14);
+      ctx.moveTo(ox + 12, 0);
+      ctx.lineTo(ox - 8, 14);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.lineCap = 'round';
+
   // Gates: subtle ticks across the road.
   ctx.fillStyle = 'rgba(255,255,255,0.35)';
   for (let g = 1; g < 8; g += 1) {
@@ -347,18 +419,19 @@ function buildStaticLayer(race) {
   // Start/finish: checkered band + glowing line.
   drawStartLine(ctx, track);
 
-  // Light pools under the street lights, baked in (additive, low alpha so
-  // they never wash out the markings).
+  // Light pools under the street lights (and the taller floodlights),
+  // baked in (additive, low alpha so they never wash out the markings).
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const d of race.decor) {
-    if (d.kind !== 'streetlight') continue;
-    const g = ctx.createRadialGradient(d.x, d.y, 4, d.x, d.y, 110);
+    if (d.kind !== 'streetlight' && d.kind !== 'floodlight') continue;
+    const r = d.kind === 'floodlight' ? 170 : 110;
+    const g = ctx.createRadialGradient(d.x, d.y, 4, d.x, d.y, r);
     g.addColorStop(0, `rgba(253,224,130,${0.10 * d.lit})`);
     g.addColorStop(1, 'rgba(253,224,130,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(d.x, d.y, 110, 0, Math.PI * 2);
+    ctx.arc(d.x, d.y, r, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -433,6 +506,81 @@ export function drawWorld(ctx, race, cam, fx, viewW, viewH, time) {
   const order = [...race.cars].sort((a, b) => a.progress - b.progress);
   for (const car of order) drawCar(ctx, car, time);
 
+  // R3: position badges above every car (P1–P6) so the field reads at a
+  // glance, even at 768x480. Upright in world space (not rotated with the
+  // car), gold for P1, the car's own colour for the rest. The player's
+  // badge sits BELOW the car: the centre flashes (GO! / OVERTAKE /
+  // NITRO BOOST) sit above the car and would cover a badge there, and the
+  // YOU marker already occupies the space above the player.
+  // The badge width is measured once (all labels are 2 chars, same font)
+  // instead of calling measureText 6x per frame — measureText is slow in
+  // the software renderer and cost several fps (fps 55.1 -> 50.4). Use the
+  // widest of P1..P6 so no label overflows its pill ("1" is the narrowest
+  // digit, so measuring only "P1" would clip "P6").
+  if (badgeTextW === null) {
+    ctx.save();
+    ctx.font = '800 13px system-ui, sans-serif';
+    badgeTextW = 0;
+    for (let n = 1; n <= 6; n += 1) badgeTextW = Math.max(badgeTextW, ctx.measureText(`P${n}`).width);
+    ctx.restore();
+  }
+  const badgeW = badgeTextW + 12;
+  const badgeH = 17;
+  for (let i = 0; i < race.cars.length; i += 1) {
+    const car = race.cars[i];
+    const pos = race.positions.indexOf(i) + 1;
+    const [len] = carDims(car.spec.shape);
+    const halfL = len / 2;
+    const label = `P${pos}`;
+    ctx.save();
+    const bw = badgeW;
+    const bh = badgeH;
+    if (car.isPlayer) {
+      // Below the car, pointer up toward it.
+      const by = car.y + halfL + 26;
+      ctx.translate(car.x, by);
+      ctx.fillStyle = pos === 1 ? 'rgba(250,204,21,0.92)' : 'rgba(5,8,20,0.85)';
+      roundRect(ctx, -bw / 2, 0, bw, bh, 5);
+      ctx.fill();
+      ctx.strokeStyle = pos === 1 ? '#facc15' : car.spec.color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = pos === 1 ? '#1c1917' : '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, bh / 2 + 0.5);
+      ctx.fillStyle = pos === 1 ? '#facc15' : car.spec.color;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(-5, 0);
+      ctx.lineTo(5, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Above the car, pointer down toward it.
+      const by = car.y - halfL - 24;
+      ctx.translate(car.x, by);
+      ctx.fillStyle = pos === 1 ? 'rgba(250,204,21,0.92)' : 'rgba(5,8,20,0.85)';
+      roundRect(ctx, -bw / 2, -bh, bw, bh, 5);
+      ctx.fill();
+      ctx.strokeStyle = pos === 1 ? '#facc15' : car.spec.color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = pos === 1 ? '#1c1917' : '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, -bh / 2 + 0.5);
+      ctx.fillStyle = pos === 1 ? '#facc15' : car.spec.color;
+      ctx.beginPath();
+      ctx.moveTo(0, 7);
+      ctx.lineTo(-5, 0);
+      ctx.lineTo(5, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // Particles (smoke grows as it ages, sparks stay small and bright).
   for (const p of fx.parts) {
     const frac = clamp(p.life / p.max, 0, 1);
@@ -492,8 +640,12 @@ function drawDecor(ctx, d, def, time) {
     ctx.lineWidth = 3;
     ctx.strokeRect(-d.size / 2, -d.size * 0.42, d.size, d.size * 0.42);
     ctx.globalAlpha = 1;
-    const words = ['VELOCITY', 'NEON', 'TURBO', 'DRIFT', 'OVERDRIVE'];
+    // R3: fictional sponsor vocabulary, so the screens read as a real
+    // circuit's advertising, not one repeated word.
+    const words = ['VELOCITY', 'NEON', 'TURBO', 'DRIFT', 'OVERDRIVE', 'APEX', 'VOLT', 'NITRO-X', 'PULSE', 'AERO'];
     const word = words[Math.floor(d.lit * words.length) % words.length];
+    const subs = ['NIGHT GP', 'TURBO', 'APEX RACING', 'VOLT ENERGY'];
+    const sub = subs[Math.floor(d.lit * subs.length * 7) % subs.length];
     ctx.fillStyle = def.accent;
     ctx.font = `800 ${Math.round(d.size * 0.16)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
@@ -501,7 +653,87 @@ function drawDecor(ctx, d, def, time) {
     ctx.fillText(word, 0, -d.size * 0.21);
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     ctx.font = `700 ${Math.round(d.size * 0.09)}px system-ui, sans-serif`;
-    ctx.fillText('NIGHT GP', 0, -d.size * 0.21 + d.size * 0.13);
+    ctx.fillText(sub, 0, -d.size * 0.21 + d.size * 0.13);
+    ctx.restore();
+    return;
+  }
+  if (d.kind === 'megaboard') {
+    // R3: the big VELOCITY NEON CIRCUIT screen — the reference image's
+    // hero billboard. Two lines: VELOCITY (cyan-white) over NEON CIRCUIT
+    // (magenta), glowing frame, on a tall pole.
+    ctx.fillStyle = '#0b0f1e';
+    ctx.fillRect(-6, -8, 12, 90);
+    ctx.fillStyle = '#0d1226';
+    ctx.fillRect(-d.size / 2, -d.size * 0.5, d.size, d.size * 0.5);
+    ctx.strokeStyle = '#22d3ee';
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-d.size / 2, -d.size * 0.5, d.size, d.size * 0.5);
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e2f5ff';
+    ctx.font = `800 ${Math.round(d.size * 0.17)}px system-ui, sans-serif`;
+    ctx.fillText('VELOCITY', 0, -d.size * 0.32);
+    ctx.fillStyle = '#f472b6';
+    ctx.font = `800 ${Math.round(d.size * 0.13)}px system-ui, sans-serif`;
+    ctx.fillText('NEON CIRCUIT', 0, -d.size * 0.32 + d.size * 0.16);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.font = `700 ${Math.round(d.size * 0.06)}px system-ui, sans-serif`;
+    ctx.fillText('NIGHT GP — 3 SERIES', 0, -d.size * 0.32 + d.size * 0.28);
+    ctx.restore();
+    return;
+  }
+  if (d.kind === 'grandstand') {
+    // R3: tiered spectator stand — a dark base, three lit tiers, and a
+    // crowd of tiny coloured dots. Reads as a grandstand at night; the
+    // crowd is deterministic from d.lit so the static layer is stable.
+    const w = d.size;
+    const h = d.size * 0.55;
+    ctx.fillStyle = '#0b0f1e';
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.strokeStyle = 'rgba(34,211,238,0.5)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-w / 2, -h / 2, w, h);
+    const tiers = 3;
+    const crowdColors = ['#7dd3fc', '#fbbf24', '#f472b6', '#e2f5ff', '#a3e635'];
+    for (let t = 0; t < tiers; t += 1) {
+      const ty = -h / 2 + 8 + t * ((h - 16) / tiers);
+      ctx.fillStyle = t % 2 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)';
+      ctx.fillRect(-w / 2 + 4, ty, w - 8, (h - 16) / tiers - 3);
+      // Crowd dots along the tier.
+      for (let i = 0; i < Math.floor(w / 9); i += 1) {
+        const pick = ((d.lit * 97 + t * 13 + i * 7) % 1);
+        if (pick < 0.35) continue; // gaps keep the crowd from reading solid
+        ctx.fillStyle = crowdColors[Math.floor(pick * crowdColors.length) % crowdColors.length];
+        ctx.fillRect(-w / 2 + 7 + i * 9, ty + 3, 3, 3);
+      }
+    }
+    // Roof edge light so the stand reads at night.
+    ctx.fillStyle = def.accent;
+    ctx.globalAlpha = 0.75;
+    ctx.fillRect(-w / 2, -h / 2, w, 3);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    return;
+  }
+  if (d.kind === 'floodlight') {
+    // R3: tall circuit light — a long pole + a wide lamp head with three
+    // bright lamps. The pool is baked by buildStaticLayer (see below).
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-2.5, -d.size, 5, d.size * 1.4);
+    ctx.fillStyle = '#0d1226';
+    ctx.fillRect(-d.size * 0.42, -d.size - 8, d.size * 0.84, 10);
+    for (let i = -1; i <= 1; i += 1) {
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.arc(i * d.size * 0.26, -d.size - 3, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(254,249,195,0.4)';
+      ctx.beginPath();
+      ctx.arc(i * d.size * 0.26, -d.size - 3, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
     return;
   }
@@ -667,8 +899,10 @@ export function drawCar(ctx, car, time) {
   ctx.quadraticCurveTo(halfL * 0.82, halfW * 0.62, halfL, 0);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-  ctx.lineWidth = 1.5;
+  // R3: a slightly stronger body outline so the silhouette still reads
+  // when the cover is shrunk to 768x480.
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 2;
   ctx.stroke();
 
   // Paint reflection: a bright stripe along the upper flank.

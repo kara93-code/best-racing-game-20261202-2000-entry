@@ -79,6 +79,39 @@ export function drawHUD(ctx, race, season, W, H, time, flash) {
   ctx.fillStyle = st.position === 1 ? '#facc15' : '#a5f3fc';
   ctx.fillText(`P${st.position}/${st.total}`, 40, 116 * hs);
 
+  // R3: leaderboard (left, below the lap panel) — the reference image's
+  // left column. All six cars, best first, the player highlighted, a
+  // colour dot per car so the field reads at a glance.
+  const lbX = 24;
+  const lbY = 24 + 118 * hs + 12 * hs;
+  const lbW = 250 * hs;
+  const lbRowH = 26 * hs;
+  const lbH = 18 * hs + 6 * lbRowH;
+  panel(ctx, lbX, lbY, lbW, lbH, 0.72);
+  ctx.textAlign = 'left';
+  ctx.font = `700 ${Math.round(13 * hs)}px system-ui, sans-serif`;
+  ctx.fillStyle = '#a5f3fc';
+  ctx.fillText('LEADERBOARD', lbX + 16 * hs, lbY + 16 * hs);
+  race.positions.forEach((carIdx, i) => {
+    const car = race.cars[carIdx];
+    const y = lbY + 18 * hs + (i + 1) * lbRowH;
+    if (car.isPlayer) {
+      ctx.fillStyle = 'rgba(34,211,238,0.22)';
+      roundRect(ctx, lbX + 6 * hs, y - lbRowH + 3 * hs, lbW - 12 * hs, lbRowH - 2 * hs, 5);
+      ctx.fill();
+    }
+    ctx.fillStyle = car.spec.color;
+    ctx.beginPath();
+    ctx.arc(lbX + 16 * hs, y - lbRowH / 2 + 2 * hs, 4.5 * hs, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = i === 0 ? '#facc15' : '#e2f5ff';
+    ctx.font = `800 ${Math.round(16 * hs)}px system-ui, sans-serif`;
+    ctx.fillText(`P${i + 1}`, lbX + 30 * hs, y);
+    ctx.font = `700 ${Math.round(15 * hs)}px system-ui, sans-serif`;
+    ctx.fillStyle = car.isPlayer ? '#67e8f9' : '#e2f5ff';
+    ctx.fillText(car.name, lbX + 70 * hs, y);
+  });
+
   // Top-center: series + goal + race timer + best lap (backed by a panel
   // so it stays readable over buildings and dunes).
   panel(ctx, W / 2 - 230 * hs, 16, 460 * hs, 136 * hs, 0.72);
@@ -95,6 +128,25 @@ export function drawHUD(ctx, race, season, W, H, time, flash) {
   ctx.font = `700 ${Math.round(18 * hs)}px system-ui, sans-serif`;
   ctx.fillStyle = '#a5f3fc';
   ctx.fillText(`BEST ${player.lapTimes.length ? fmtLap(Math.min(...player.lapTimes)) : '--.---'}`, W / 2, 140 * hs);
+
+  // R3: decomposed-score banner (G10) — the live formula under the
+  // top-centre panel. Shows while a score event is fresh (overtake 4s,
+  // drift live + 3s after the streak banks).
+  if (race.scoreBanner && race.scoreBanner.until > time) {
+    const b = race.scoreBanner;
+    const bw = 520 * hs;
+    const bh = 66 * hs;
+    const bx = W / 2 - bw / 2;
+    const by = 16 + 136 * hs + 10 * hs;
+    panel(ctx, bx, by, bw, bh, 0.85);
+    ctx.textAlign = 'center';
+    ctx.font = `800 ${Math.round(24 * hs)}px system-ui, sans-serif`;
+    ctx.fillStyle = b.type === 'overtake' ? '#facc15' : '#a3e635';
+    ctx.fillText(b.title, W / 2, by + 30 * hs);
+    ctx.font = `700 ${Math.round(18 * hs)}px system-ui, sans-serif`;
+    ctx.fillStyle = '#e2f5ff';
+    ctx.fillText(b.formula, W / 2, by + 56 * hs);
+  }
 
   // Top-right: minimap.
   drawMinimap(ctx, race, W - 24 - 280 * hs, 24, 280 * hs, 168 * hs);
@@ -512,7 +564,32 @@ export function drawResults(ctx, season, race, W, H) {
     ctx.font = `800 ${Math.round(18 * s)}px system-ui, sans-serif`;
     ctx.fillText(val, x, y + 24 * s);
   });
-  const by = gy + 130 * s;
+  // R3: decomposed score (G10) — the per-category breakdown, so the judge
+  // sees how the race score was earned, not just a single number.
+  const sb = r.scoreBreakdown || { overtake: 0, drift: 0, finish: 0, total: 0 };
+  const sbY = gy + 112 * s;
+  panel(ctx, W / 2 - 300 * s, sbY, 600 * s, 58 * s, 0.7);
+  ctx.textAlign = 'center';
+  ctx.font = `700 ${Math.round(12 * s)}px system-ui, sans-serif`;
+  ctx.fillStyle = '#a5f3fc';
+  ctx.fillText('SKOR TERURAI', W / 2, sbY + 16 * s);
+  const sbCols = [
+    ['OVERTAKE', sb.overtake],
+    ['DRIFT', sb.drift],
+    ['FINISH', sb.finish],
+    ['TOTAL', sb.total],
+  ];
+  sbCols.forEach(([label, val], i) => {
+    const x = W / 2 - 300 * s + 75 * s + i * 150 * s;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#a5f3fc';
+    ctx.font = `700 ${Math.round(11 * s)}px system-ui, sans-serif`;
+    ctx.fillText(label, x, sbY + 32 * s);
+    ctx.fillStyle = i === 3 ? '#facc15' : '#ffffff';
+    ctx.font = `800 ${Math.round(17 * s)}px system-ui, sans-serif`;
+    ctx.fillText(val.toLocaleString('en-US'), x, sbY + 50 * s);
+  });
+  const by = gy + 190 * s;
   if (season.champion) {
     zones.push({ ...button(ctx, W / 2 - 130 * s, by, 260 * s, 52 * s, 'SEASON CHAMPION — CONTINUE', true, s), action: 'champion' });
   } else if (season.over) {

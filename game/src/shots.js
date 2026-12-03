@@ -14,6 +14,11 @@
 //                    buildings + billboards in the background.
 //   4-boost.jpg    — NEON CITY straight, nitro lit (exhaust flame + speed
 //                    effect), night city behind.
+//
+// R3 (3 Des 16:5x WIB): shot 2 (drift) + shot 3 (overtake) now capture the
+// decomposed-score banner (G10) live — drift shows the live streak formula,
+// overtake stops just AFTER the player gains a position so the OVERTAKE
+// banner is up. Shot 4 (boost) staging TIDAK diubah (umpan R3 → R4).
 
 import { CARS, RIVALS } from './config.js';
 import { newSeason, newRace, stepRace, lapWeather } from './race.js';
@@ -125,19 +130,18 @@ export function stageShot(name) {
 
   if (name === 'overtake') {
     const { season, race } = setupRace(0, 'phantom-gt');
-    // Drive until the player is side by side with a rival and closing —
-    // an overtake in progress, with the city behind them. The field stays
-    // close (catch-up), so this triggers within a lap or two. The player
-    // must be in the pack (P2–P5), not alone at the front or the back.
+    // R3: stop just AFTER the player gains a position, so the decomposed
+    // OVERTAKE banner (G10) is live in the frame and a rival is still in
+    // frame behind them. The old condition (close + faster) fired a beat
+    // before the pass, when no banner was up. The field stays close
+    // (catch-up), so an overtake lands within a lap or two; the 90s cap
+    // is the fallback (a frame without a banner, still a real overtake).
     const fx = runFor(race, season, 90, drivePlayer(race, season, 0.85, 1.06), (r) => {
+      const b = r.scoreBanner;
+      if (!b || b.type !== 'overtake' || b.until <= r.time) return false;
       const p = r.cars[0];
-      const pos = r.positions.indexOf(0) + 1;
-      if (pos < 2 || pos > 5) return false;
       for (let i = 1; i < r.cars.length; i += 1) {
-        const c = r.cars[i];
-        const dist = Math.hypot(c.x - p.x, c.y - p.y);
-        const progGap = Math.abs(c.distance - p.distance);
-        if (dist < 160 && progGap < 250 && p.speed > c.speed) return true;
+        if (Math.hypot(r.cars[i].x - p.x, r.cars[i].y - p.y) < 220) return true;
       }
       return false;
     });
