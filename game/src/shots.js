@@ -4,7 +4,9 @@
 // like after N seconds of real driving. `?shot=start|drift|overtake|boost`
 // picks the scene; `&seed=` fixes the weather/decor roll.
 //
-// R2 scenes (judge-first, 1920x1080 — the R2 brief §10):
+// R2 scenes (judge-first, 1280x720 — RULES.txt: sisi panjang maks 1280;
+// kamera memakai viewport aktual, bukan angka hardcode, supaya framing
+// sama di ukuran render apa pun):
 //   1-start.jpg    — the grid, GO! just flashed, neon city behind, full HUD.
 //   2-drift.jpg    — DESERT RUSH, the player sliding a long arc, tire smoke
 //                    + drift sparks, red-white kerb in frame.
@@ -86,6 +88,11 @@ function drivePlayer(race, season, aggression, edge) {
  * render. `flash` is the centre-screen message (lap / finish banner).
  */
 export function stageShot(name) {
+  // Viewport aktual (CSS px) — kamera dihitung untuk ukuran render ini,
+  // bukan 1920x1080. Staging/momen di bawah TIDAK diubah (perbaikan gate
+  // ukuran screenshot R2, 3 Des 14:0x WIB).
+  const VW = window.innerWidth;
+  const VH = window.innerHeight;
   if (name === 'start') {
     const { season, race } = setupRace(0, 'velocity-one');
     // Launch: 0.5s of real racing off the line, then freeze on the GO! flash.
@@ -96,7 +103,7 @@ export function stageShot(name) {
     const cam = makeCamera();
     // Centred (no look-ahead): the look-ahead cuts the rearmost grid cars
     // out of frame at this zoom, and the cover wants the whole grid.
-    snapCamera(cam, race.cars[0], 1920, 1080, false);
+    snapCamera(cam, race.cars[0], VW, VH, false);
     return { season, race, fx, cam, flash: { text: 'GO!', sub: '', until: 9999, color: '#a3e635' }, frozen: true };
   }
 
@@ -112,7 +119,7 @@ export function stageShot(name) {
       return r.cars[0].lap >= 1 && p.drifting && p.driftTime > 0.5 && Math.abs(p.speed) > 150;
     });
     const cam = makeCamera();
-    snapCamera(cam, race.cars[0], 1920, 1080);
+    snapCamera(cam, race.cars[0], VW, VH);
     return { season, race, fx, cam, flash: { text: 'DRIFT!', sub: '', until: 9999, color: '#a3e635' }, frozen: true };
   }
 
@@ -135,7 +142,7 @@ export function stageShot(name) {
       return false;
     });
     const cam = makeCamera();
-    snapCamera(cam, race.cars[0], 1920, 1080);
+    snapCamera(cam, race.cars[0], VW, VH);
     return { season, race, fx, cam, flash: { text: 'OVERTAKE', sub: '', until: 9999, color: '#facc15' }, frozen: true };
   }
 
@@ -154,6 +161,6 @@ export function stageShot(name) {
     stepCar(p, input, race.track, STEP, 1, season.upgrades);
   }
   const cam = makeCamera();
-  snapCamera(cam, p, 1920, 1080);
+  snapCamera(cam, p, VW, VH);
   return { season, race, fx, cam, flash: { text: 'NITRO BOOST', sub: '', until: 9999, color: '#67e8f9' }, frozen: true };
 }
